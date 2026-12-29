@@ -80,6 +80,13 @@ pub fn resolve_agreement(ctx: Context<ResolveAgreement>) -> Result<()> {
         }
     };
 
+    // ensure the funds go to the party determined by the agreement status
+    require_keys_eq!(
+        ctx.accounts.recipient.key(),
+        recipient_key,
+        ErrorCode::InvalidRecipient
+    );
+
     let binding = config.key();
 
     let vault_seeds = &[

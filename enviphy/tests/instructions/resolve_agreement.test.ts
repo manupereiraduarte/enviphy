@@ -198,6 +198,49 @@ describe("===== Resolve_agreement =====", () => {
     }
   });
 
+  it("Fails with InvalidRecipient if recipient is not a party to the agreement", async () => {
+    const { config, agreementState, vault } = await createAndFundShortAgreement();
+    const stranger = anchor.web3.Keypair.generate();
+
+    const vaultBalanceBefore = await provider.connection.getBalance(vault, "confirmed");
+    expect(vaultBalanceBefore).to.equal(BASE_PARAMS.amount.toNumber());
+
+    await new Promise(resolve => setTimeout(resolve, 3000));
+
+    let error: any = null;
+    try {
+      await program.methods
+        .resolveAgreement()
+        .accounts({
+          signer: payer.publicKey,
+          config,
+          agreementState,
+          vault,
+          recipient: stranger.publicKey,
+          systemProgram: anchor.web3.SystemProgram.programId,
+          clock: anchor.web3.SYSVAR_CLOCK_PUBKEY,
+        } as any)
+        .signers([payer])
+        .rpc({ commitment: "confirmed" });
+    } catch (err: any) {
+      error = err;
+    }
+
+    expect(error, "Should have rejected a foreign recipient").to.not.equal(null);
+    expect(error.error?.errorCode?.code, String(error)).to.equal("InvalidRecipient");
+
+    const vaultBalanceAfter = await provider.connection.getBalance(vault, "confirmed");
+    expect(vaultBalanceAfter).to.equal(vaultBalanceBefore);
+    expect(await provider.connection.getBalance(stranger.publicKey, "confirmed")).to.equal(0);
+
+    const stateAfter = await program.account.agreementState.fetch(agreementState, "confirmed");
+    expect(stateAfter.status).to.deep.equal({ active: {} });
+
+    console.log()
+    console.log("✅ Correctly rejected foreign recipient");
+    console.log("   Vault balance kept:", vaultBalanceAfter, "lamports");
+  });
+
   it("Vault balance is zero after resolution", async () => {
     const { config, agreementState, vault } = await createAndFundShortAgreement();
 
