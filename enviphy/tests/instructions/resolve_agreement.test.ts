@@ -241,6 +241,67 @@ describe("===== Resolve_agreement =====", () => {
     console.log("   Vault balance kept:", vaultBalanceAfter, "lamports");
   });
 
+  it("Fails with InvalidRecipient if provider tries to collect a breached agreement", async () => {
+    const { config, agreementState, vault } = await createAndFundShortAgreement();
+
+    const stateBefore = await program.account.agreementState.fetch(agreementState, "confirmed");
+
+    await program.methods
+      .processTelemetry(
+        15.0, // breach!
+        50.0,
+        new anchor.BN(stateBefore.lastHeartbeat.toNumber() + 10)
+      )
+      .accounts({
+        provider: providerKp.publicKey,
+        config,
+        agreementState,
+        clock: anchor.web3.SYSVAR_CLOCK_PUBKEY,
+      } as any)
+      .signers([providerKp])
+      .rpc({ commitment: "confirmed" });
+
+    const stateBreached = await program.account.agreementState.fetch(agreementState, "confirmed");
+    expect(stateBreached.status).to.deep.equal({ breached: {} });
+
+    const vaultBalanceBefore = await provider.connection.getBalance(vault, "confirmed");
+    expect(vaultBalanceBefore).to.equal(BASE_PARAMS.amount.toNumber());
+
+    await new Promise(resolve => setTimeout(resolve, 3000));
+
+    let error: any = null;
+    try {
+      await program.methods
+        .resolveAgreement()
+        .accounts({
+          signer: payer.publicKey,
+          config,
+          agreementState,
+          vault,
+          recipient: providerKp.publicKey,
+          systemProgram: anchor.web3.SystemProgram.programId,
+          clock: anchor.web3.SYSVAR_CLOCK_PUBKEY,
+        } as any)
+        .signers([payer])
+        .rpc({ commitment: "confirmed" });
+    } catch (err: any) {
+      error = err;
+    }
+
+    expect(error, "Should have rejected the provider as recipient").to.not.equal(null);
+    expect(error.error?.errorCode?.code, String(error)).to.equal("InvalidRecipient");
+
+    const vaultBalanceAfter = await provider.connection.getBalance(vault, "confirmed");
+    expect(vaultBalanceAfter).to.equal(vaultBalanceBefore);
+
+    const stateAfter = await program.account.agreementState.fetch(agreementState, "confirmed");
+    expect(stateAfter.status).to.deep.equal({ breached: {} });
+
+    console.log()
+    console.log("✅ Correctly rejected provider as recipient of a breached agreement");
+    console.log("   Vault balance kept:", vaultBalanceAfter, "lamports");
+  });
+
   it("Vault balance is zero after resolution", async () => {
     const { config, agreementState, vault } = await createAndFundShortAgreement();
 

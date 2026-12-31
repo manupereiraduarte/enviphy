@@ -170,9 +170,8 @@ describe("===== Deposit_funds =====", () => {
 
     const configAccount = await program.account.agreementConfig.fetch(config, "confirmed");
     const feeRecipient = configAccount.feeRecipient;
-    const feeRecipientBalanceBefore = await provider.connection.getBalance(feeRecipient);
 
-    await program.methods
+    const depositSig = await program.methods
       .depositFunds()
       .accounts({
         payer: newPayer.publicKey,
@@ -189,8 +188,18 @@ describe("===== Deposit_funds =====", () => {
     const vaultBalance = await provider.connection.getBalance(vault);
     expect(vaultBalance.toString()).to.equal(configAccount.amount.toString());
 
-    const feeRecipientBalanceAfter = await provider.connection.getBalance(feeRecipient);
-    const feeReceived = feeRecipientBalanceAfter - feeRecipientBalanceBefore;
+    // Read the fee from the program's own transfer instead of comparing balances: the fee
+    // recipient may also pay the network fee, and on localnet its balance is above 2^53.
+    const depositTx = await provider.connection.getParsedTransaction(depositSig, {
+      commitment: "confirmed",
+      maxSupportedTransactionVersion: 0,
+    });
+    const feeTransfers = depositTx!.meta!.innerInstructions!
+      .flatMap((inner) => inner.instructions as any[])
+      .filter((ix) => ix.parsed?.type === "transfer"
+        && ix.parsed.info.destination === feeRecipient.toBase58());
+    expect(feeTransfers).to.have.lengthOf(1);
+    const feeReceived = feeTransfers[0].parsed.info.lamports;
     expect(feeReceived.toString()).to.equal(configAccount.protocolFee.toString());
 
     console.log()
